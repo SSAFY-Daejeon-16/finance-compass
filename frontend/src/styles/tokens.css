@@ -1,0 +1,5 @@
+/* 디자인 토큰. S0-F4에서 화면 시안의 값으로 채운다. */
+:root {
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}

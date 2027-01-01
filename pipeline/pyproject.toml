@@ -1,0 +1,42 @@
+[project]
+name = "fc-pipeline"
+version = "0.1.0"
+description = "금융나침반 데이터 파이프라인"
+requires-python = ">=3.13,<3.14"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest", "mypy", "import-linter"]
+
+[build-system]
+requires = ["uv_build>=0.13.14,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = ["fc_common", "fc_analytics", "fc_collect", "fc_pipeline", "fc_events", "fc_spark_jobs"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[tool.importlinter]
+root_packages = ["fc_common", "fc_analytics", "fc_collect", "fc_pipeline", "fc_events", "fc_spark_jobs"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "패키지 의존 방향 (아키텍처 설계서 4.3 규칙 2)"
+type = "layers"
+layers = [
+    "fc_pipeline : fc_spark_jobs : fc_events",
+    "fc_collect : fc_analytics",
+    "fc_common",
+]
+
+[[tool.importlinter.contracts]]
+name = "fc_analytics는 DB·Airflow·Spark·HTTP를 모른다 (COR-007, FF-01)"
+type = "forbidden"
+source_modules = ["fc_analytics"]
+forbidden_modules = ["airflow", "pyspark", "sqlalchemy", "psycopg", "httpx", "requests", "confluent_kafka", "kafka"]

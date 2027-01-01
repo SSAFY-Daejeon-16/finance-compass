@@ -1,0 +1,126 @@
+# 로컬 개발용 전체 구성 (ADR-006).
+#   docker compose up -d --build            proxy, api, db, airflow
+#   docker compose --profile kafka up -d    Kafka까지
+#   docker compose --profile spark up -d    Spark까지
+# 화면 http://localhost:8000 · Airflow http://localhost:8081 · DB localhost:5432
+name: fc
+
+x-tz: &tz
+  TZ: Asia/Seoul # 모든 컨테이너의 시간대 (아키텍처 설계서 10장)
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      <<: *tz
+      POSTGRES_DB: fincompass
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env.example을 .env로 복사하세요}
+      FC_MIGRATOR_PASSWORD: ${FC_MIGRATOR_PASSWORD:?}
+      FC_API_PASSWORD: ${FC_API_PASSWORD:?}
+      FC_BATCH_PASSWORD: ${FC_BATCH_PASSWORD:?}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:?}
+    volumes:
+      - db-data:/var/lib/postgresql
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d fincompass"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    image: flyway/flyway:13
+    command: migrate
+    environment:
+      <<: *tz
+      FLYWAY_URL: jdbc:postgresql://db:5432/fincompass
+      FLYWAY_USER: fc_migrator
+      FLYWAY_PASSWORD: ${FC_MIGRATOR_PASSWORD:?}
+    volumes:
+      - ./db/migration:/flyway/sql:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: ./backend
+    environment:
+      <<: *tz
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  proxy:
+    build:
+      context: .
+      dockerfile: proxy/Dockerfile
+    environment:
+      <<: *tz
+    ports:
+      - "127.0.0.1:8000:80"
+    depends_on:
+      - api
+
+  airflow:
+    image: apache/airflow:3.4.1-python3.13
+    command: standalone # 스케줄러, API 서버, DAG 처리기, 트리거러를 한 컨테이너에서 (아키텍처 설계서 9.2)
+    environment:
+      <<: *tz
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Seoul
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?}@db:5432/airflow
+      PYTHONPATH: /opt/airflow/src
+    volumes:
+      - ./pipeline/dags:/opt/airflow/dags:ro
+      - ./pipeline/src:/opt/airflow/src:ro
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  kafka:
+    profiles: [kafka]
+    image: apache/kafka:4.4.0
+    environment:
+      <<: *tz
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,HOST:PLAINTEXT
+      # 컨테이너끼리는 kafka:19092, 내 컴퓨터의 IDE에서는 localhost:9092
+      KAFKA_LISTENERS: INTERNAL://:19092,HOST://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,HOST://localhost:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    ports:
+      - "127.0.0.1:9092:9092"
+
+  spark:
+    profiles: [spark]
+    image: apache/spark:4.3.0
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+    environment:
+      <<: *tz
+    ports:
+      - "127.0.0.1:8082:8080"
+
+  spark-worker:
+    profiles: [spark]
+    image: apache/spark:4.3.0
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark:7077
+    environment:
+      <<: *tz
+    depends_on:
+      - spark
+
+volumes:
+  db-data:

@@ -2,7 +2,7 @@
 
 예금부터 주식·ETF까지 **수익률과 위험을 같은 기준으로 비교**하고, 사용자의 투자성향에 맞는 상품만 쉽게 알려주는 반응형 웹 서비스입니다.
 
-> **상태**: 설계 단계입니다. 아이디어 기획서, 요구사항 명세서, 아키텍처 설계서(v0.2), ADR을 작성했고, 다음은 데이터 설계(2A)와 화면 설계(2B)입니다. 아직 실행할 수 있는 코드는 없습니다.
+> **상태**: 개발 0단계(함께 만드는 바탕)입니다. 설계 문서 17개를 마쳤고, 저장소 틀과 개발 환경 초안이 있습니다. 할 일과 담당은 [기능별 개발 분담표](<docs/5_개발/02_기능별 개발 분담표.md>)에 있습니다.
 >
 > **고지**: 2인 팀의 비상업 포트폴리오 프로젝트입니다. 정보 제공과 비교만 하며, 투자를 권유하거나 상품 가입을 중개하지 않습니다. 과거 데이터는 미래 수익을 보장하지 않습니다.
 
@@ -52,7 +52,7 @@ flowchart LR
 
 ## 기술 스택
 
-아래 기술은 모두 팀 합의로 채택한 ADR을 따릅니다 (ADR-002~017, 2026-11-19~20). 버전은 ADR-010에서 정했습니다.
+아래 기술은 모두 팀 합의로 채택한 ADR을 따릅니다 (ADR-002~017, 2026-11-19~20). 버전은 ADR-010에서 정했고, 2027-01-01에 Spring Boot 4.1.4, PostgreSQL 18, Airflow 3.4.1, Kafka 4.4.0, Spark 4.3.0으로 고정했습니다.
 
 | 영역 | 기술 | 근거 ADR |
 | --- | --- | --- |
@@ -72,33 +72,108 @@ flowchart LR
 
 | 단계 | 방식 | 근거 ADR |
 | --- | --- | --- |
-| 개발 중 | 전체 구성(proxy·api·db·Airflow·Kafka·Spark)을 로컬 Docker Compose로 실행 | ADR-006 |
+| 개발 중 | 전체 구성을 로컬 Docker Compose로 실행. proxy·api·db·Airflow가 기본이고 Kafka·Spark는 필요할 때 켬 | ADR-006 |
 | 개발 완료 후 | 같은 Compose 구성으로 AWS Free Plan(1순위) 또는 Oracle Cloud Always Free(2순위)에 배포. 서버 수와 사양은 배치 성능 PoC로 결정 | ADR-006 |
 | DB 운영 | Docker 컨테이너로 시작(암호화 일일 백업), 추후 클라우드 관리형으로 전환 | ADR-007 |
 
-## 저장소 구조 (계획)
+## 저장소 구조
 
 ```text
 finance-compass/
-├── api/        # Java API 서버 (Gradle 멀티 모듈: fc-common, fc-sim, fc-recommend,
-│               #   fc-narrative, fc-catalog, fc-member, fc-notify, fc-ops, fc-api)
-├── pipeline/   # Python 파이프라인 (fc_common, fc_analytics, fc_collect, fc_pipeline,
-│               #   fc_events, fc_spark_jobs, dags)
-├── web/        # React 화면
-├── docs/       # 기획·요구사항·설계 산출물
-└── .claude/    # 개발 보조 설정 (ADR 작성·검토 스킬)
+├── backend/      # Java API 서버 (Gradle 모듈 9개: fc-common, fc-sim, fc-recommend,
+│                 #   fc-narrative, fc-catalog, fc-member, fc-notify, fc-ops, fc-api)
+├── pipeline/     # Python 파이프라인 (fc_common, fc_analytics, fc_collect, fc_pipeline,
+│                 #   fc_events, fc_spark_jobs, dags)
+├── frontend/     # React 화면
+├── db/           # DB 계정 초기화(init)와 Flyway 마이그레이션(migration)
+├── proxy/        # 리버스 프록시 (Nginx). 화면 정적 파일과 /api
+├── compose.yaml  # 로컬 전체 구성
+├── docs/         # 기획·요구사항·설계 문서
+└── .claude/      # 개발 보조 설정 (ADR 작성·검토 스킬)
 ```
+
+## 개발 환경
+
+### 필요한 도구
+
+| 도구 | 버전 | 쓰는 곳 |
+| --- | --- | --- |
+| Docker Desktop | Compose v2 이상 | 전체 실행 |
+| JDK (Eclipse Temurin) | 25 | backend |
+| Node.js | 24 | frontend |
+| uv | 0.13 이상 | pipeline (Python 3.13은 uv가 받음) |
+
+Gradle은 따로 설치하지 않고 `backend/gradlew`를 씁니다.
+
+### 전체를 한 번에 띄우기
+
+```sh
+cp .env.example .env      # 처음 한 번
+docker compose up -d --build
+```
+
+| 주소 | 내용 |
+| --- | --- |
+| http://localhost:8000 | 화면 (프록시 뒤) |
+| http://localhost:8080/actuator/health | API 서버 상태 |
+| http://localhost:8081 | Airflow. 계정은 `admin`, 비밀번호는 아래 명령으로 확인 |
+| localhost:5432 | PostgreSQL. DB `fincompass`, 계정 `fc_migrator`·`fc_api`·`fc_batch` |
+
+```sh
+docker compose exec airflow cat /opt/airflow/simple_auth_manager_passwords.json.generated
+docker compose --profile kafka up -d     # Kafka까지 (localhost:9092)
+docker compose --profile spark up -d     # Spark까지 (화면 localhost:8082)
+docker compose down                      # 끄기. DB까지 지우려면 -v
+```
+
+DB 구조를 바꾸면 `db/migration/`에 `V2__설명.sql`처럼 새 파일을 더합니다. 이미 병합된 파일은 고치지 않습니다.
+
+### 하나씩 띄워 개발하기
+
+DB만 Compose로 띄우고 나머지는 직접 실행합니다.
+
+```sh
+docker compose up -d db migrate
+
+cd backend && ./gradlew :fc-api:bootRun     # http://localhost:8080
+cd frontend && npm install && npm run dev # http://localhost:5173, /api는 8080으로 넘김
+cd pipeline && uv sync
+```
+
+### PR을 올리기 전에
+
+| 위치 | 명령 |
+| --- | --- |
+| frontend | `npm run lint && npm test && npm run build` |
+| backend | `./gradlew build` |
+| pipeline | `uv run pytest && uv run mypy && uv run lint-imports` |
+
+같은 검사가 PR마다 GitHub Actions에서 돕니다.
+
+### 브랜치와 PR
+
+- 기본 브랜치는 `master`이고 직접 푸시하지 않습니다.
+- 브랜치 이름은 `종류/할일번호-짧은설명`입니다. 예: `feat/A1-F2-search-filter`, `fix/B1-D3-split-adjust`, `docs/adr-029`
+- 종류는 `feat`(기능), `fix`(버그), `docs`(문서), `chore`(설정·빌드)입니다.
+- 할 일 번호는 분담표의 번호이고 GitHub 이슈 제목으로도 씁니다.
+- PR은 상대가 읽고 승인한 뒤 병합합니다. CI가 실패하면 병합하지 않습니다.
+- DB 구조(`db/`)와 공통 설정 파일은 누가 바꾸든 먼저 알립니다.
 
 ## 문서
 
-| 문서 | 내용 |
-| --- | --- |
-| [아이디어 기획서](<docs/금융나침반 아이디어 기획서.docx>) (FC-PLN-001) | 배경, 기능 59개(MVP Must 30개), 금융공학 모델, 위험 요인 |
-| [요구사항 명세서](<docs/금융나침반 요구사항 명세서.docx>) (FC-SRS-001) | 기능·비기능 요구사항, 화면·API, 데이터 파이프라인, 분석·추천 규칙 |
-| [아키텍처 결정 기록](<docs/금융나침반 아키텍처 결정 기록 (ADR).docx>) | 기술 선택의 배경, 선택지, 판단 기준, 결과 |
-| [아키텍처 설계서](<docs/금융나침반 아키텍처 설계서.docx>) (FC-SAD-001) | 논리·데이터·배치·화면·보안·배포 아키텍처, 적합도 함수 |
+전체 목록과 읽는 순서는 [문서 안내](<docs/00_문서 안내.md>)에 있습니다.
 
-`docs/`의 파일은 작업 문서를 내보낸 사본이라 최신본과 다를 수 있습니다.
+| 문서 | 언제 보나 |
+| --- | --- |
+| [상세설계서](<docs/5_개발/01_상세설계서 v0.1.md>) | 코드를 짤 때. API, 클래스, 배치, 산식, 보안, 시험 |
+| [기능별 개발 분담표](<docs/5_개발/02_기능별 개발 분담표.md>) | 다음에 할 일과 담당, 끝난 기준 |
+| [테이블 설계서](<docs/3_데이터/01_테이블 설계서 v0.3.md>) | DB를 만들 때 |
+| [화면설계서](<docs/4_화면/01_화면설계서 v0.2.md>) | 화면을 만들 때 |
+| [아키텍처 설계서](<docs/2_아키텍처/01_아키텍처 설계서 v0.2.md>) | 시스템 구성과 모듈 경계 |
+| [아키텍처 결정 기록](<docs/2_아키텍처/02_아키텍처 결정 기록 ADR.md>) | 그 기술을 고른 까닭 |
+| [요구사항 명세서](<docs/1_요구사항/01_요구사항 명세서 SRS v0.5.md>) | 기능의 범위와 기준 |
+
+`docs/`의 md가 정본입니다. 설계와 다르게 만들었으면 같은 PR에서 문서를 고칩니다.
 
 ## 개발 방식
 
@@ -123,8 +198,8 @@ finance-compass/
 
 | 이름 | 역할 |
 | --- | --- |
-| (기입) | (기입) |
-| (기입) | (기입) |
+| 김순하 | A. 예금·적금, 진단과 추천, 은행 홈페이지 수집, 확대 상품, 첫 화면과 버전 마무리 |
+| 장윤영 | B. 주식·ETF 위험 분석, 시뮬레이션, 회원과 로그인, 관심상품과 알림, 미리 계산해 보기 |
 
 ## 라이선스
 

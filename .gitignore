@@ -1,1 +1,53 @@
+# 비밀 값. .env.example만 커밋한다
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# 운영체제
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 편집기와 개발 보조 도구의 개인 설정
+.idea/
+.vscode/
+*.iml
+*.sw?
+.agents/
 .claude/chats/
+.claude/settings.local.json
+
+# 로그
+*.log
+logs/
+
+# frontend (Node)
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.local
+playwright-report/
+test-results/
+
+# backend (Gradle, Java)
+backend/.gradle/
+backend/**/build/
+backend/**/out/
+backend/**/bin/
+*.class
+hs_err_pid*
+
+# pipeline (Python, uv)
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.import_linter_cache/
+.coverage
+htmlcov/

@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6
+      # 빌드, 단위 시험, ArchUnit 구조 검사
+      - run: sh ./gradlew build
+
+  pipeline:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - run: uv sync --locked
+      - run: uv run pytest
+      - run: uv run mypy
+      # 패키지 의존 방향 검사 (FF-01, FF-02)
+      - run: uv run lint-imports
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cp .env.example .env
+      - run: docker compose --profile kafka --profile spark config -q
+      # 이미지가 빌드되고, 마이그레이션이 끝나고, 홈 화면과 API가 프록시 뒤에서 응답하는지 본다
+      - run: docker compose up -d --build db migrate api proxy
+      - run: |
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:8080/actuator/health && break
+            sleep 2
+          done
+          curl -fs http://localhost:8000/ | grep -q '<div id="root">'
+          curl -fs http://localhost:8080/actuator/health | grep -q '"status":"UP"'
+      - if: failure()
+        run: docker compose logs
