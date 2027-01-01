@@ -6,6 +6,6 @@ RUN npm ci
 COPY frontend/ .
 RUN npm run build
 
-FROM nginx:1.30
+FROM nginx:1.31
 COPY proxy/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=frontend /frontend/dist /usr/share/nginx/html
