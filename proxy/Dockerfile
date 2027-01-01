@@ -1,5 +1,5 @@
 # 빌드 위치는 저장소 루트다 (compose.yaml 참고)
-FROM node:24-alpine AS frontend
+FROM node:26-alpine AS frontend
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
